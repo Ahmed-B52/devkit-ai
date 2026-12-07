@@ -26,7 +26,7 @@ const FAULTS: Record<FaultStatus, string> = {
 };
 
 export function shellSingle(value: string): string {
-  const clean = stripControls(value).replace(/\r?\n/g, " ");
+  const clean = stripControls(value).replace(/[\r\n\u0085\u2028\u2029]+/g, " ");
   return `'${clean.split("'").join(`'"'"'`)}'`;
 }
 
@@ -113,7 +113,7 @@ function queryValue(schema: Operation["parameters"][number]["schema"], name: str
 }
 
 function fillPath(path: string, operation: Operation, seed: number): string {
-  return path.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => {
+  return path.replace(/\{([A-Za-z_][A-Za-z0-9_-]*)\}/g, (_match, name: string) => {
     const parameter = operation.parameters.find((item) => item.where === "path" && item.name === name);
     const raw = parameter ? queryValue(parameter.schema, name, seed) : name;
     return encodeURIComponent(raw);

@@ -19,7 +19,7 @@ A contract is a closed object: title, version, kind, named schemas, operations, 
 | `POST /api/mock/invoke` | Walk a validated contract and return JSON | Run a script, sleep, or invent a status the client asked it to fake |
 | `POST /api/domain/check` | MX, SPF, DMARC, DKIM | Query loopback, link-local, or `.example` names, or return private addresses |
 | `POST /api/chain/lookup` | Read-only Ethereum or Bitcoin summary | Accept a client-chosen RPC URL, or call any method outside the allowlist |
-| `POST /api/ai/complete` | Pass a draft to the provider the user named | Follow a redirect, log the key, or store it |
+| `POST /api/ai/complete` | Pass a draft to the provider the user named | Send the server key to a host other than `DEVKIT_PROVIDER_HOST`, follow a redirect, log the key, or store it |
 | `GET /api/ai/status` | Say whether a server key is configured | Return the key |
 | `GET /api/health` | Liveness | — |
 
@@ -62,4 +62,4 @@ Generated TypeScript is a string. Download uses a `Blob`. The page never assigns
 
 Chain lookups are summaries, not explorers. The in-browser model runs only when the runtime exposes one. Live calls to OpenAI, Anthropic, Groq, and OpenRouter are covered by mocked request and response tests, not by a live key.
 
-Those limits are the shape of the desk, not a backlog disguised as a feature. The security boundary is the part that should stay boring: validate, render as text, do not eval user input, do not follow redirects, and do not send a key anywhere except the provider the user named.
+Those limits are the shape of the desk, not a backlog disguised as a feature. The security boundary is the part that should stay boring: validate, render as text, do not eval user input, do not follow redirects, and send caller-supplied keys only to the selected provider and the server key only to the operator-configured host.

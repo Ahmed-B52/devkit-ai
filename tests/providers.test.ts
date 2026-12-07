@@ -3,6 +3,13 @@ import { completeAi, providers } from "../shared/ai/complete";
 import { StatusError } from "../shared/errors";
 
 const key = "sk-test-value-not-real";
+const customRequest = {
+  provider: "custom",
+  model: "local",
+  host: "llm.public.test",
+  messages: [{ role: "user", content: "Refine the client." }],
+};
+const publicLookup = async () => ["1.1.1.1"];
 
 describe("mocked providers", () => {
   it("matches each provider request and redacts the key from the reply", async () => {
@@ -61,5 +68,43 @@ describe("mocked providers", () => {
         expect((error as Error).message, provider.id).not.toContain(key);
       }
     }
+  });
+
+  it("accepts a response at the byte limit with UTF-8 split across chunks", async () => {
+    const payload = JSON.stringify({ choices: [{ message: { content: "café" } }] });
+    const bytes = new TextEncoder().encode(payload.padEnd(512 * 1024 - 1));
+    const split = bytes.indexOf(0xc3) + 1;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, split));
+        controller.enqueue(bytes.subarray(split));
+        controller.close();
+      },
+    });
+    await expect(
+      completeAi(customRequest, { fetchImpl: async () => new Response(body), lookup: publicLookup, key }),
+    ).resolves.toEqual({ text: "café" });
+  });
+
+  it.each([200, 429])("cancels an oversized response with status %i before reading to EOF", async (status) => {
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 3) controller.close();
+        else controller.enqueue(new Uint8Array(256 * 1024 + (pulls === 2 ? 1 : 0)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const fetchImpl = async () => new Response(body, { status, headers: { "content-length": "1024" } });
+    await expect(completeAi(customRequest, { fetchImpl, lookup: publicLookup, key })).rejects.toMatchObject({
+      status: 502,
+      message: "Provider response is too large.",
+    });
+    expect(pulls).toBe(2);
+    expect(cancelled).toBe(true);
   });
 });

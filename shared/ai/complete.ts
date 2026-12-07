@@ -36,6 +36,8 @@ export const SYSTEM_PROMPT =
   "You refine a TypeScript client that was already generated from an API contract. Return TypeScript source only. Do not wrap it in HTML or markdown fences. Do not invent credentials. Do not instruct the reader to execute untrusted input.";
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+// Leave room for JSON escaping and metadata around the 32,000-character result.
+const MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024;
 
 export async function completeAi(
   input: unknown,
@@ -83,9 +85,10 @@ export async function completeAi(
       ),
     });
     if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => {});
       throw new StatusError(502, "Provider redirect was refused.");
     }
-    const raw = await response.text();
+    const raw = await readProviderResponse(response);
     if (!response.ok) {
       throw new StatusError(502, `Provider request failed (${response.status}). ${redactSecrets(raw, [key]).slice(0, 180)}`);
     }
@@ -98,6 +101,35 @@ export async function completeAi(
     const message = error instanceof Error ? error.message : "Provider request failed.";
     throw new StatusError(502, redactSecrets(message, [key]));
   }
+}
+
+async function readProviderResponse(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  let buffer = new Uint8Array(0);
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // Fetch exposes decoded bytes; Content-Length can describe the encoded body.
+      const nextTotal = total + value.byteLength;
+      if (nextTotal > MAX_PROVIDER_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new StatusError(502, "Provider response is too large.");
+      }
+      if (nextTotal > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(MAX_PROVIDER_RESPONSE_BYTES, Math.max(nextTotal, buffer.byteLength * 2)));
+        grown.set(buffer);
+        buffer = grown;
+      }
+      buffer.set(value, total);
+      total = nextTotal;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new TextDecoder().decode(buffer.subarray(0, total));
 }
 
 async function providerUrl(

@@ -123,3 +123,29 @@ export function uniqueIdent(raw: string, fallback: string, used: Set<string>): s
 export function isIdent(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]{0,80}$/.test(value) && !RESERVED.has(value);
 }
+
+// Output escaping for generated source. Contract text is data, never code.
+
+/** A double-quoted JS/TS string literal. Safe in any position, including U+2028 and U+2029. */
+export function jsString(value: unknown): string {
+  return JSON.stringify(String(value ?? "")).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+/** Text safe inside a block comment: one line, no comment terminator, no control characters. */
+export function commentText(value: unknown, max = 200): string {
+  let spaced = "";
+  for (const char of String(value ?? "")) {
+    const code = char.codePointAt(0) ?? 0;
+    const control = code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+    spaced += control ? " " : char;
+  }
+  const flat = spaced.replace(/\s+/g, " ").trim().slice(0, max);
+  // Every "/" that follows a "*" gets a backslash, so "*/" cannot exist in the result,
+  // including when removal of one terminator would have joined two halves of another.
+  return flat.replace(/\*\//g, "*\\/");
+}
+
+/** A property key: bare when it is a plain identifier, otherwise a quoted literal. */
+export function propertyKey(name: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) && name !== "__proto__" ? name : jsString(name);
+}

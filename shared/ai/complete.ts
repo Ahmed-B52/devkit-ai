@@ -45,16 +45,32 @@ export async function completeAi(
     fetchImpl: FetchLike;
     lookup: (host: string) => Promise<string[]>;
     key?: string;
-    serverKey?: string;
+    serverCredential?: { key: string; origin: string };
   },
 ): Promise<{ text: string }> {
   const parsed = aiRequestSchema.safeParse(input);
   if (!parsed.success) throw new StatusError(400, formatIssues(parsed.error.issues));
-  const key = (deps.key?.trim() || (parsed.data.useServerKey ? deps.serverKey?.trim() : "")) ?? "";
-  if (key.length < 8) throw new StatusError(400, "Add a provider key, or use the local fair copy.");
   const provider = providers.find((item) => item.id === parsed.data.provider);
   if (!provider) throw new StatusError(400, "Unknown provider.");
-  const url = await providerUrl(provider, parsed.data.host, deps.lookup);
+  const keyFromCaller = deps.key?.trim();
+  const serverCredential = parsed.data.useServerKey ? deps.serverCredential : undefined;
+  const key = keyFromCaller || serverCredential?.key || "";
+  if (key.length < 8) throw new StatusError(400, "Add a provider key, or use the local fair copy.");
+
+  const url = providerUrl(provider, parsed.data.host);
+  const destination = new URL(url);
+  if (!keyFromCaller && destination.origin !== serverCredential?.origin) {
+    throw new StatusError(400, "The server key is unavailable for this host. Add a provider key, or use the local fair copy.");
+  }
+  const addresses = await deps.lookup(destination.hostname).catch(() => {
+    throw new StatusError(502, "Provider host could not be resolved.");
+  });
+  try {
+    assertPublicAddresses(addresses);
+  } catch {
+    if (provider.origin) throw new StatusError(502, "Provider host is not a public address.");
+    throw new StatusError(400, "That hostname is not a public address.");
+  }
   const messages = parsed.data.messages.filter((message) => message.role !== "system");
   const userMessages = messages.length > 0 ? messages : [{ role: "user" as const, content: "Refine the client." }];
   try {
@@ -132,34 +148,11 @@ async function readProviderResponse(response: Response): Promise<string> {
   return new TextDecoder().decode(buffer.subarray(0, total));
 }
 
-async function providerUrl(
-  provider: (typeof providers)[number],
-  host: string | undefined,
-  lookup: (host: string) => Promise<string[]>,
-): Promise<string> {
-  if (provider.origin) {
-    const parsed = new URL(provider.origin);
-    const addresses = await lookup(parsed.hostname).catch(() => {
-      throw new StatusError(502, "Provider host could not be resolved.");
-    });
-    try {
-      assertPublicAddresses(addresses);
-    } catch {
-      throw new StatusError(502, "Provider host is not a public address.");
-    }
-    return `${provider.origin}${provider.path}`;
-  }
+function providerUrl(provider: (typeof providers)[number], host: string | undefined): string {
+  if (provider.origin) return `${provider.origin}${provider.path}`;
   const name = normalizeHost(host ?? "");
   const reason = blockedHostnameReason(name);
   if (reason) throw new StatusError(400, reason);
-  const addresses = await lookup(name).catch(() => {
-    throw new StatusError(502, "Provider host could not be resolved.");
-  });
-  try {
-    assertPublicAddresses(addresses);
-  } catch {
-    throw new StatusError(400, "That hostname is not a public address.");
-  }
   return `https://${name}${provider.path}`;
 }
 

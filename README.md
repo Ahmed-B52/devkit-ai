@@ -71,7 +71,7 @@ Spectral remains the linter to use in CI if you want a large ruleset. Devkit’s
 
 ## Keys
 
-The fair copy does not need one. A key typed into the desk stays in memory for the tab. “Remember on this device” encrypts it with AES-GCM under a non-extractable key in IndexedDB. `DEVKIT_PROVIDER_KEY`, if set, is read on the server for requests that opt in and is not returned to the browser. The proxy sends the key only to the provider you selected, refuses redirects, and strips it from errors.
+The fair copy does not need one. A key typed into the desk stays in memory for the tab. “Remember on this device” encrypts it with AES-GCM under a non-extractable key in IndexedDB. A key supplied by the caller goes to the selected provider. To enable the optional server key, set both `DEVKIT_PROVIDER_KEY` and `DEVKIT_PROVIDER_HOST` (the exact HTTPS hostname, such as `api.openai.com`, without a scheme, port, or path). The proxy uses the server key only for requests that opt in and target that host. Other hosts require a caller-supplied key. The proxy refuses redirects and strips the key from errors.
 
 ## Roadmap
 

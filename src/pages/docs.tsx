@@ -71,7 +71,7 @@ export function DocsQuickstart() {
         <li>Open Generate for the fair copy, Mock to pull a response, and Reading for the lint.</li>
       </ol>
       <p>
-        Leave <code>DEVKIT_PROVIDER_KEY</code> unset unless you want the server to hold a key for the model pass. The desk works without it. See <code>.env.example</code>. Never commit a real key.
+        To enable the optional server key for the model pass, set <code>DEVKIT_PROVIDER_KEY</code> and <code>DEVKIT_PROVIDER_HOST</code> to the key and its HTTPS hostname. The desk works without either setting. See <code>.env.example</code>. Never commit a real key.
       </p>
       <p>
         <Link to="/app">Open the desk</Link> when the dev server is running.

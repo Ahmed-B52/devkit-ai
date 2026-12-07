@@ -17,3 +17,9 @@ test-results
 .gitleaks
 *.pem
 *.key
+CREDENTIALS.txt
+credentials.txt
+**/CREDENTIALS.txt
+**/credentials.txt
+*.credentials
+**/*.credentials.txt

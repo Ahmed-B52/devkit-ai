@@ -11,6 +11,8 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, name, value);
   }
   if (!path.startsWith("/api/")) return;
+  // API responses can carry user-derived text; never let a shared cache keep them.
+  setResponseHeader(event, "Cache-Control", "no-store");
   const policy = policyForPath(path);
   const ip = getRequestIP(event) ?? "unknown";
   const result = await takeToken(`${ip}:${policy.name}`, policy.limit, policy.windowMs);

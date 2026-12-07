@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readBoundedText } from "../../shared/security/bounded";
 import { redactSecrets } from "../../shared/security/redact";
 
 export const mockResponseSchema = z.strictObject({
@@ -45,7 +46,7 @@ export async function getJson<T>(path: string, schema: z.ZodType<T>): Promise<T>
 
 async function readResponse<T>(response: Response, schema: z.ZodType<T>, key?: string | null): Promise<T> {
   const secrets = key ? [key] : [];
-  const text = await response.text();
+  const text = await readBoundedText(response, 1_000_000, "The response was too large.");
   const redacted = redactSecrets(text, secrets);
   let data: unknown;
   try {

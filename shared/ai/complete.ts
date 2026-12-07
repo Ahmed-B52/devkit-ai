@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { StatusError, formatIssues } from "../errors";
+import { IDENTITY_ENCODING, readBoundedText } from "../security/bounded";
 import { redactSecrets } from "../security/redact";
 import { assertPublicAddresses, blockedHostnameReason, normalizeHost } from "../security/ssrf";
 
@@ -81,12 +82,14 @@ export async function completeAi(
       headers: provider.style === "anthropic"
         ? {
             accept: "application/json",
+            ...IDENTITY_ENCODING,
             "content-type": "application/json",
             "x-api-key": key,
             "anthropic-version": "2023-06-01",
           }
         : {
             accept: "application/json",
+            ...IDENTITY_ENCODING,
             "content-type": "application/json",
             authorization: `Bearer ${key}`,
           },
@@ -120,32 +123,8 @@ export async function completeAi(
 }
 
 async function readProviderResponse(response: Response): Promise<string> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  let buffer = new Uint8Array(0);
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // Fetch exposes decoded bytes; Content-Length can describe the encoded body.
-      const nextTotal = total + value.byteLength;
-      if (nextTotal > MAX_PROVIDER_RESPONSE_BYTES) {
-        void reader.cancel().catch(() => {});
-        throw new StatusError(502, "Provider response is too large.");
-      }
-      if (nextTotal > buffer.byteLength) {
-        const grown = new Uint8Array(Math.min(MAX_PROVIDER_RESPONSE_BYTES, Math.max(nextTotal, buffer.byteLength * 2)));
-        grown.set(buffer);
-        buffer = grown;
-      }
-      buffer.set(value, total);
-      total = nextTotal;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return new TextDecoder().decode(buffer.subarray(0, total));
+  // Fetch exposes decoded bytes; Content-Length can describe the encoded body.
+  return readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES, "Provider response is too large.");
 }
 
 function providerUrl(provider: (typeof providers)[number], host: string | undefined): string {

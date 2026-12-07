@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { consume as memoryConsume, type RateResult } from "../shared/security/ratelimit";
+import { IDENTITY_ENCODING, readBoundedText } from "../shared/security/bounded";
 import { redactSecrets } from "../shared/security/redact";
 import { blockedHostnameReason } from "../shared/security/ssrf";
 
@@ -53,6 +54,7 @@ async function pipeline(config: KvConfig, commands: (string | number)[][], fetch
       headers: {
         authorization: `Bearer ${config.token}`,
         "content-type": "application/json",
+        ...IDENTITY_ENCODING,
       },
       body: JSON.stringify(commands),
     });
@@ -61,7 +63,7 @@ async function pipeline(config: KvConfig, commands: (string | number)[][], fetch
     throw new Error(redactSecrets(message, [config.token]), { cause: error });
   }
   if (response.status >= 300 && response.status < 400) throw new Error("kv redirect was refused");
-  const raw = await response.text();
+  const raw = await readBoundedText(response, 16 * 1024, "kv response is too large");
   if (!response.ok) throw new Error(redactSecrets(raw, [config.token]).slice(0, 180));
   const parsed = pipelineSchema.safeParse(JSON.parse(raw) as unknown);
   if (!parsed.success) throw new Error("kv response was not readable");

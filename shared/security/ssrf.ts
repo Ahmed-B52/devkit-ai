@@ -143,6 +143,9 @@ export function isPrivateIp(ip: string): boolean {
     if (prefixEquals(value, 7, 0x7en << 121n)) return true;
     if (prefixEquals(value, 10, 0x3fan << 118n)) return true;
     if (prefixEquals(value, 32, 0x20010db8n << 96n)) return true;
+    // 6to4 and Teredo embed an IPv4 address that could be private; refuse both.
+    if (prefixEquals(value, 16, 0x2002n << 112n)) return true;
+    if (prefixEquals(value, 32, 0x20010000n << 96n)) return true;
     return !prefixEquals(value, 3, 0x1n << 125n);
   }
   if (ipv4ToInt(ip) === null) return true;

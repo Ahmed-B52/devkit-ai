@@ -109,7 +109,7 @@ export function DocsGeneration() {
     <>
       <h1>Generation</h1>
       <p>
-        Generate writes three files. <code>types.ts</code> holds interfaces. <code>schemas.ts</code> holds Zod 4 objects. <code>client.ts</code> holds a small <code>fetch</code> wrapper and one function per operation. Paths are assembled with <code>JSON.stringify</code> and <code>encodeURIComponent</code>. User text is not placed in comments unless <code>*/</code> has been stripped.
+        Generate writes three files. <code>types.ts</code> holds interfaces. <code>schemas.ts</code> holds Zod 4 objects. <code>client.ts</code> holds a small <code>fetch</code> wrapper and one function per operation. Paths are assembled with <code>JSON.stringify</code> and <code>encodeURIComponent</code>. The generator inserts a space into any <code>*/</code> in titles, versions, and descriptions before putting them in comments.
       </p>
       <p>
         The model pass sends that draft, plus a short summary, to a provider you choose. The system prompt is fixed on the server. The reply is shown as text. Devkit does not evaluate it.

@@ -30,3 +30,9 @@ Rate limiting is per process. On a multi-instance host it is a backstop, not a g
 ## Supported versions
 
 Security fixes apply to the default branch of this repository.
+
+## Resource limits
+
+- Upstream responses (AI provider, chain RPC, block explorer, shared rate-limit store) are read through `shared/security/bounded.ts`, which caps the decoded size and cancels the stream at the cap. This covers gzip, deflate and brotli bombs; Content-Length alone is never trusted.
+- Schema parsing has a document-wide node and `allOf` expansion budget (`SCHEMA_BUDGET` in `shared/parse/schema.ts`) plus cycle detection, so a small document cannot fan out into a huge tree. Mock generation has its own visit and byte budgets.
+- API responses are sent with `Cache-Control: no-store`.

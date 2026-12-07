@@ -1,10 +1,19 @@
 import type { SchemaNode } from "../contract";
 import { clip, entries, isRecord, toIdent, uniqueIdent } from "../text";
 
+/** Hard ceilings on how much work one document may cause, however small its text is. */
+export const SCHEMA_BUDGET = { nodes: 20_000, expansions: 200 } as const;
+
 export type ReadCtx = {
   raw: Map<string, unknown>;
   names: Map<string, string>;
   warnings: string[];
+  /** Schema nodes read so far, across the whole document. */
+  nodes: number;
+  /** allOf reference expansions so far, across the whole document. */
+  expansions: number;
+  /** Named schemas currently being expanded; a repeat is a cycle. */
+  expanding: Set<string>;
 };
 
 export function warn(ctx: ReadCtx, message: string): void {
@@ -42,6 +51,11 @@ function scalarExample(value: unknown): SchemaNode["example"] {
 export function readSchema(input: unknown, ctx: ReadCtx, depth: number): SchemaNode {
   if (depth > 8) {
     warn(ctx, "A nested schema was truncated.");
+    return { type: "object" };
+  }
+  ctx.nodes += 1;
+  if (ctx.nodes > SCHEMA_BUDGET.nodes) {
+    warn(ctx, "The document is too large to expand fully; some schemas were truncated.");
     return { type: "object" };
   }
   if (Array.isArray(input)) {
@@ -147,7 +161,21 @@ function materialize(node: SchemaNode, ctx: ReadCtx, depth: number): SchemaNode 
   if (!original) return node;
   const raw = ctx.raw.get(original);
   if (!isRecord(raw) || typeof raw.$ref === "string") return node;
-  return readSchema({ ...raw, $ref: undefined }, ctx, depth + 1);
+  if (ctx.expanding.has(original)) {
+    warn(ctx, "A circular allOf reference was not expanded.");
+    return node;
+  }
+  ctx.expansions += 1;
+  if (ctx.expansions > SCHEMA_BUDGET.expansions) {
+    warn(ctx, "Too many allOf references; the rest were not expanded.");
+    return node;
+  }
+  ctx.expanding.add(original);
+  try {
+    return readSchema({ ...raw, $ref: undefined }, ctx, depth + 1);
+  } finally {
+    ctx.expanding.delete(original);
+  }
 }
 
 function asType(value: string | undefined): SchemaNode["type"] {
@@ -168,13 +196,18 @@ function asType(value: string | undefined): SchemaNode["type"] {
 export function namedFrom(ctx: ReadCtx): { name: string; schema: SchemaNode }[] {
   const out: { name: string; schema: SchemaNode }[] = [];
   for (const [original, safe] of ctx.names) {
-    out.push({ name: safe, schema: readSchema(ctx.raw.get(original), ctx, 0) });
+    ctx.expanding.add(original);
+    try {
+      out.push({ name: safe, schema: readSchema(ctx.raw.get(original), ctx, 0) });
+    } finally {
+      ctx.expanding.delete(original);
+    }
   }
   return out;
 }
 
 export function emptyCtx(): ReadCtx {
-  return { raw: new Map(), names: new Map(), warnings: [] };
+  return { raw: new Map(), names: new Map(), warnings: [], nodes: 0, expansions: 0, expanding: new Set() };
 }
 
 export function safeTitle(value: unknown, fallback: string): string {

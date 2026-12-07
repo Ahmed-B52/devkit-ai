@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { providers, buildRefineMessages } from "../../shared/ai/complete";
+import { StatusError } from "../../shared/errors";
 import { mockContract } from "../../shared/mock/generate";
 import { deskCurl, faultStatuses, problemDocument, requestView, type FaultStatus } from "../../shared/mock/preview";
 import { Button, CodeBlock, EmptyState, Field, Notice, PageIntro, downloadText, inputClass } from "../components/ui";
@@ -341,7 +342,7 @@ export function MockPage() {
     }
   }, [contract, target]);
 
-  const proof = useMemo(() => {
+  const preview = useMemo(() => {
     if (!contract) return null;
     const [kind, id] = target.split(":");
     if (!id) return null;
@@ -352,10 +353,12 @@ export function MockPage() {
       const operation = contract.operations.find((item) => item.id === id);
       if (!operation) return null;
       return { response: mockContract(contract, { operationId: id }, seed), request: requestView(contract, operation, seed) };
-    } catch {
-      return null;
+    } catch (caught) {
+      return caught instanceof StatusError && caught.status === 400 ? { error: caught.message } : null;
     }
   }, [contract, seed, target]);
+  const proof = preview?.response ? preview : null;
+  const previewError = preview?.error;
 
   async function copy(text: string, label: string) {
     try {
@@ -454,7 +457,7 @@ export function MockPage() {
           <span className="ml-3 text-xs text-paper-dim">Cmd or Ctrl and Enter also rehearses.</span>
         </div>
       </form>
-      {!proof ? <EmptyState title="That target is not in the contract">Choose an operation from the list.</EmptyState> : (
+      {previewError ? <Notice tone="clay">{previewError}</Notice> : !proof ? <EmptyState title="That target is not in the contract">Choose an operation from the list.</EmptyState> : (
         <div className="mt-8 grid gap-6 xl:grid-cols-2">
           <div>
             <h2 className="font-serif text-2xl">Request</h2>

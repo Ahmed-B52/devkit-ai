@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { StatusError, formatIssues } from "../errors";
+import { IDENTITY_ENCODING, readBoundedJson } from "../security/bounded";
 import { assertAllowlistedRpc } from "../security/ssrf";
 
 export const chainRequestSchema = z.strictObject({
@@ -19,6 +20,9 @@ export type ChainReport = {
 };
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+// Decoded-size ceiling for any upstream chain response (CWE-409).
+const MAX_UPSTREAM_BYTES = 256 * 1024;
 
 export async function lookupChain(input: unknown, deps: { fetchImpl: FetchLike; ethRpc: string }): Promise<ChainReport> {
   const parsed = chainRequestSchema.safeParse(input);
@@ -121,12 +125,12 @@ async function rpcCall(fetchImpl: FetchLike, rpc: string, method: string, params
     method: "POST",
     redirect: "manual",
     signal: AbortSignal.timeout(8_000),
-    headers: { accept: "application/json", "content-type": "application/json", "user-agent": "devkit-ai/0.1" },
+    headers: { accept: "application/json", "content-type": "application/json", "user-agent": "devkit-ai/0.1", ...IDENTITY_ENCODING },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (response.status >= 300 && response.status < 400) throw new StatusError(502, "Upstream redirect was refused.");
   if (!response.ok) throw new StatusError(502, "Upstream request failed.");
-  const payload = await response.json() as unknown;
+  const payload = await readBoundedJson(response, MAX_UPSTREAM_BYTES);
   if (!payload || typeof payload !== "object" || !("result" in payload)) throw new StatusError(502, "Upstream response was not readable.");
   return (payload as { result: unknown }).result;
 }
@@ -136,11 +140,11 @@ async function getJson(fetchImpl: FetchLike, url: string): Promise<unknown> {
     method: "GET",
     redirect: "manual",
     signal: AbortSignal.timeout(8_000),
-    headers: { accept: "application/json", "user-agent": "devkit-ai/0.1" },
+    headers: { accept: "application/json", "user-agent": "devkit-ai/0.1", ...IDENTITY_ENCODING },
   });
   if (response.status >= 300 && response.status < 400) throw new StatusError(502, "Upstream redirect was refused.");
   if (!response.ok) throw new StatusError(502, "Upstream request failed.");
-  return response.json() as Promise<unknown>;
+  return readBoundedJson(response, MAX_UPSTREAM_BYTES);
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

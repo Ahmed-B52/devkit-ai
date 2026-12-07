@@ -45,15 +45,15 @@ export async function checkDomain(input: unknown, dns: DnsDeps): Promise<DomainR
     throw new StatusError(400, error instanceof Error ? error.message : "That hostname is not a public address.");
   }
   const notes: string[] = [];
-  const mx = await optional(dns.resolveMx(host), [] as { exchange: string; priority: number }[], notes, "MX");
-  const txt = await optional(dns.resolveTxt(host), [] as string[][], notes, "TXT");
+  const mx = (await optional(dns.resolveMx(host), [] as { exchange: string; priority: number }[], notes, "MX")).slice(0, 50);
+  const txt = (await optional(dns.resolveTxt(host), [] as string[][], notes, "TXT")).slice(0, 50);
   const spfRecords = txt.map(joinTxt).filter((record) => record.toLowerCase().startsWith("v=spf1")).slice(0, 5);
-  const dmarcTxt = await optional(dns.resolveTxt(`_dmarc.${host}`), [] as string[][], notes, "DMARC");
+  const dmarcTxt = (await optional(dns.resolveTxt(`_dmarc.${host}`), [] as string[][], notes, "DMARC")).slice(0, 50);
   const dmarcRecord = dmarcTxt.map(joinTxt).find((record) => record.toLowerCase().startsWith("v=dmarc1")) ?? null;
   const selectors = (parsed.data.dkimSelectors?.length ? parsed.data.dkimSelectors : DEFAULT_SELECTORS).slice(0, 8);
   const dkim = [];
   for (const selector of selectors) {
-    const rows = await optional(dns.resolveTxt(`${selector}._domainkey.${host}`), [] as string[][], notes, `DKIM ${selector}`);
+    const rows = (await optional(dns.resolveTxt(`${selector}._domainkey.${host}`), [] as string[][], notes, `DKIM ${selector}`)).slice(0, 50);
     const record = rows.map(joinTxt).find((item) => item.toLowerCase().startsWith("v=dkim1")) ?? null;
     dkim.push({ selector, present: Boolean(record), record: record ? clipRecord(record) : null });
   }

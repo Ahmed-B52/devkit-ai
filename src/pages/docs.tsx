@@ -93,7 +93,10 @@ export function DocsContracts() {
       </p>
       <h2>Zod</h2>
       <p>
-        The Zod reader uses a TypeScript parser and walks the syntax tree. It understands <code>z.object</code>, <code>z.string</code>, <code>z.number</code>, <code>z.boolean</code>, <code>z.array</code>, <code>z.enum</code>, <code>z.literal</code>, and the chains <code>optional</code>, <code>nullable</code>, <code>int</code>, <code>uuid</code>, <code>email</code>, <code>url</code>, and <code>datetime</code>. Function arguments, including defaults written as arrows, are rejected and never called.
+        The Zod reader uses a TypeScript parser and walks the syntax tree. It understands <code>z.object</code>, scalars, <code>z.array</code>, <code>z.enum</code>, <code>z.literal</code>, and the chains <code>optional</code>, <code>nullable</code>, <code>int</code>, <code>uuid</code>, <code>email</code>, <code>url</code>, and <code>datetime</code>. Literal <code>.min</code>, <code>.max</code>, <code>.regex</code>, and <code>.default</code> values are kept as metadata. <code>.refine</code> and any function argument are rejected and never called.
+      </p>
+      <p>
+        OpenAPI <code>allOf</code> is merged for objects and local refs. <code>oneOf</code> and <code>anyOf</code> stay as a short union. A remote <code>$ref</code> is still not fetched.
       </p>
       <h2>JSON Schema</h2>
       <p>A standalone schema becomes one named type, plus any local <code>$defs</code>. It can be generated and mocked. It has no HTTP operations, so the client file stays a shell.</p>

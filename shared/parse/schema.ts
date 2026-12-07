@@ -68,10 +68,10 @@ export function readSchema(input: unknown, ctx: ReadCtx, depth: number): SchemaN
     return readAllOf(input.allOf, ctx, depth);
   }
   if (Array.isArray(input.oneOf) || Array.isArray(input.anyOf)) {
-    warn(ctx, "oneOf and anyOf use the first branch.");
-    const branches = Array.isArray(input.oneOf) ? input.oneOf : input.anyOf;
-    const branch = Array.isArray(branches) ? branches[0] : undefined;
-    return readSchema(branch, ctx, depth + 1);
+    const branches = (Array.isArray(input.oneOf) ? input.oneOf : Array.isArray(input.anyOf) ? input.anyOf : []).slice(0, 8);
+    const oneOf = branches.map((branch) => readSchema(branch, ctx, depth + 1));
+    const first = oneOf[0] ?? { type: "object" as const };
+    return { ...first, oneOf, nullable: input.nullable === true || first.nullable };
   }
 
   const types = Array.isArray(input.type) ? input.type.filter((item) => item !== "null") : [input.type];
@@ -122,22 +122,32 @@ export function readSchema(input: unknown, ctx: ReadCtx, depth: number): SchemaN
 }
 
 function readAllOf(branches: unknown[], ctx: ReadCtx, depth: number): SchemaNode {
-  const objects = branches.filter(isRecord);
-  if (objects.length === 1 && typeof objects[0]?.$ref === "string") {
-    return readSchema(objects[0], ctx, depth + 1);
-  }
   const properties: Record<string, SchemaNode> = {};
   const required: string[] = [];
-  for (const branch of branches) {
-    const read = readSchema(branch, ctx, depth + 1);
-    if (read.ref) {
-      warn(ctx, "allOf references were not merged.");
-      continue;
-    }
+  let nullable = false;
+  for (const branch of branches.slice(0, 8)) {
+    const read = materialize(readSchema(branch, ctx, depth + 1), ctx, depth + 1);
+    if (read.nullable) nullable = true;
     for (const [key, value] of Object.entries(read.properties ?? {})) properties[key] = value;
-    for (const name of read.required ?? []) required.push(name);
+    for (const name of read.required ?? []) {
+      if (!required.includes(name)) required.push(name);
+    }
   }
-  return { type: "object", properties, required: required.length > 0 ? required : undefined };
+  return {
+    type: "object",
+    properties,
+    required: required.length > 0 ? required : undefined,
+    nullable: nullable || undefined,
+  };
+}
+
+function materialize(node: SchemaNode, ctx: ReadCtx, depth: number): SchemaNode {
+  if (!node.ref || depth > 8) return node;
+  const original = [...ctx.names.entries()].find((entry) => entry[1] === node.ref)?.[0];
+  if (!original) return node;
+  const raw = ctx.raw.get(original);
+  if (!isRecord(raw) || typeof raw.$ref === "string") return node;
+  return readSchema({ ...raw, $ref: undefined }, ctx, depth + 1);
 }
 
 function asType(value: string | undefined): SchemaNode["type"] {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, beforeEach } from "vitest";
 import { mockEvent } from "h3";
 import guard from "../server/middleware/guard";
-import { cspDirective, securityHeaders } from "../shared/security/headers";
+import { contentSecurityPolicy, cspDirective, pageHeaderRouteExcludesWorker, securityHeaders, workerContentSecurityPolicy } from "../shared/security/headers";
 import { parseJsonLimited } from "../shared/security/json";
 import { consume, policyForPath, resetLimits } from "../shared/security/ratelimit";
 import { redactSecrets } from "../shared/security/redact";
@@ -27,6 +27,14 @@ describe("headers", () => {
     expect(headers["Permissions-Policy"]).toContain("camera=()");
     expect(headers["Strict-Transport-Security"]).toContain("max-age=63072000");
     expect(headers["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+    const pageScript = cspDirective(contentSecurityPolicy("production"), "script-src");
+    const workerScript = cspDirective(workerContentSecurityPolicy(), "script-src");
+    expect(pageScript).not.toContain("'unsafe-eval'");
+    expect(workerScript).toContain("'unsafe-eval'");
+    expect(workerScript).toContain("'wasm-unsafe-eval'");
+    const excluded = pageHeaderRouteExcludesWorker("^/assets/(.*)");
+    expect(new RegExp(excluded).test("/pglite-worker.js")).toBe(false);
+    expect(new RegExp(excluded).test("/assets/app.js")).toBe(true);
   });
 });
 

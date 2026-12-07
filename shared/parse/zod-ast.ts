@@ -121,7 +121,23 @@ function parseExpr(node: Ast, zName: string, visit: () => void): Parsed {
     } else if (modifier.name === "describe") {
       const text = stringLiteral(modifier.args[0]);
       if (text) schema = { ...schema, description: text.slice(0, 400) };
-    } else if (["min", "max", "nonempty", "length", "default"].includes(modifier.name)) {
+    } else if (modifier.name === "min" || modifier.name === "max") {
+      rejectCallable(modifier.args);
+      const value = numericLiteral(modifier.args[0]);
+      if (value !== null && schema.type === "string") {
+        schema = { ...schema, [modifier.name === "min" ? "minLength" : "maxLength"]: Math.max(0, Math.min(100_000, Math.floor(value))) };
+      } else if (value !== null && (schema.type === "number" || schema.type === "integer")) {
+        schema = { ...schema, [modifier.name === "min" ? "minimum" : "maximum"]: value };
+      }
+    } else if (modifier.name === "regex") {
+      rejectCallable(modifier.args);
+      const pattern = regexLiteral(modifier.args[0]);
+      if (pattern) schema = { ...schema, pattern };
+    } else if (modifier.name === "default") {
+      rejectCallable(modifier.args);
+      const literal = literalSchemaValue(modifier.args[0]);
+      if (literal !== undefined && schema.example === undefined) schema = { ...schema, example: literal };
+    } else if (["nonempty", "length"].includes(modifier.name)) {
       rejectCallable(modifier.args);
     } else {
       throw new Error(`Unsupported Zod method: ${modifier.name}`);
@@ -218,4 +234,22 @@ function propKey(prop: Ast): string | null {
 function stringLiteral(node: Ast | undefined): string | null {
   if (!node || node.type !== "StringLiteral" || typeof node.value !== "string") return null;
   return node.value;
+}
+
+function numericLiteral(node: Ast | undefined): number | null {
+  if (!node || node.type !== "NumericLiteral" || typeof node.value !== "number" || !Number.isFinite(node.value)) return null;
+  return node.value;
+}
+
+function regexLiteral(node: Ast | undefined): string | null {
+  if (!node || node.type !== "RegExpLiteral" || typeof node.pattern !== "string") return null;
+  return node.pattern.slice(0, 80);
+}
+
+function literalSchemaValue(node: Ast | undefined): SchemaNode["example"] {
+  if (!node) return undefined;
+  if (node.type === "StringLiteral" && typeof node.value === "string") return node.value.slice(0, 200);
+  if (node.type === "NumericLiteral" && typeof node.value === "number") return node.value;
+  if (node.type === "BooleanLiteral" && typeof node.value === "boolean") return node.value;
+  return undefined;
 }

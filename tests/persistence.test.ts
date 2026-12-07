@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
-import { insertProject, migrate, projectInput } from "../src/lib/db";
+import { insertProject, insertReading, listReadings, migrate, projectInput } from "../src/lib/db";
 import { memoryStore, openSecret, sealSecret } from "../src/lib/keys";
 
 describe("pglite", () => {
@@ -17,6 +17,12 @@ describe("pglite", () => {
     );
     expect(columns.rows.map((row) => row.column_name)).not.toContain("api_key");
     expect(projectInput.safeParse({ name: "A", sourceKind: "openapi", source: "x", apiKey: "secret" }).success).toBe(false);
+    await insertReading(db, { kind: "lint", summary: "1 error", payload: JSON.stringify([{ id: "https-only" }]) });
+    await insertReading(db, { kind: "domain", summary: "github.com", payload: JSON.stringify({ host: "github.com" }) });
+    await insertReading(db, { kind: "chain", summary: "ethereum address", payload: JSON.stringify({ chain: "ethereum" }) });
+    const readings = await listReadings(db);
+    expect(readings.map((row) => row.kind).sort()).toEqual(["chain", "domain", "lint"]);
+    expect(readings.every((row) => !row.payload.includes("api_key"))).toBe(true);
     await db.close();
   });
 });

@@ -81,20 +81,53 @@ export async function getDb(): Promise<Sql> {
 }
 
 async function openDb(): Promise<Sql> {
-  const { PGlite } = await import("@electric-sql/pglite");
-  try {
-    const db = new PGlite("idb://devkit");
-    await db.waitReady;
-    await migrate(db);
-    mode = "indexeddb";
-    return db;
-  } catch {
-    const db = new PGlite("memory://devkit");
-    await db.waitReady;
-    await migrate(db);
-    mode = "memory";
-    return db;
-  }
+  const { PGliteWorker } = await import("@electric-sql/pglite/worker");
+  const thread = new Worker(new URL("../workers/pglite.ts", import.meta.url), { type: "module" });
+  const db = new PGliteWorker(thread);
+  await db.waitReady;
+  await migrate(db);
+  mode = "indexeddb";
+  return db;
+}
+
+export const readingInput = z.strictObject({
+  projectId: z.string().uuid().nullable().optional(),
+  kind: z.enum(["lint", "domain", "chain", "mock"]),
+  summary: z.string().trim().min(1).max(500),
+  payload: z.string().min(2).max(200_000),
+});
+
+export type ReadingRow = {
+  id: string;
+  kind: "lint" | "domain" | "chain" | "mock";
+  summary: string;
+  payload: string;
+  created_at: string;
+};
+
+export async function insertReading(db: Sql, input: unknown): Promise<string> {
+  const parsed = readingInput.safeParse(input);
+  if (!parsed.success) throw new Error("Reading details are not valid.");
+  JSON.parse(parsed.data.payload);
+  const id = crypto.randomUUID();
+  await db.query(
+    "INSERT INTO readings (id, project_id, kind, summary, payload) VALUES ($1, $2, $3, $4, $5)",
+    [id, parsed.data.projectId ?? null, parsed.data.kind, parsed.data.summary, parsed.data.payload],
+  );
+  await syncDb(db);
+  return id;
+}
+
+async function syncDb(db: Sql): Promise<void> {
+  const candidate = db as Sql & { syncToFs?: () => Promise<void> };
+  if (typeof candidate.syncToFs === "function") await candidate.syncToFs();
+}
+
+export async function listReadings(db: Sql): Promise<ReadingRow[]> {
+  const result = await db.query<ReadingRow>(
+    "SELECT id, kind, summary, payload, created_at::text FROM readings ORDER BY created_at DESC LIMIT 30",
+  );
+  return result.rows;
 }
 
 export async function insertProject(db: Sql, input: unknown): Promise<string> {
@@ -107,6 +140,7 @@ export async function insertProject(db: Sql, input: unknown): Promise<string> {
     parsed.data.sourceKind,
     parsed.data.source,
   ]);
+  await syncDb(db);
   return id;
 }
 

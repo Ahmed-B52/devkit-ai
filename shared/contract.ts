@@ -17,6 +17,12 @@ export type SchemaNode = {
   items?: SchemaNode;
   nullable?: boolean;
   ref?: string;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  pattern?: string;
+  oneOf?: SchemaNode[];
 };
 
 export const schemaNodeSchema: z.ZodType<SchemaNode> = z.lazy(() =>
@@ -32,6 +38,12 @@ export const schemaNodeSchema: z.ZodType<SchemaNode> = z.lazy(() =>
       items: schemaNodeSchema.optional(),
       nullable: z.boolean().optional(),
       ref: z.string().refine(isIdent, "identifier is not allowed").optional(),
+      minLength: z.number().int().min(0).max(100_000).optional(),
+      maxLength: z.number().int().min(0).max(100_000).optional(),
+      minimum: z.number().min(-1_000_000_000).max(1_000_000_000).optional(),
+      maximum: z.number().min(-1_000_000_000).max(1_000_000_000).optional(),
+      pattern: z.string().max(80).optional(),
+      oneOf: z.array(schemaNodeSchema).max(8).optional(),
     })
     .superRefine((node, ctx) => {
       const names = node.properties ? Object.keys(node.properties) : [];
@@ -98,6 +110,7 @@ function walk(node: SchemaNode, depth: number): void {
     if (child) walk(child, depth + 1);
   }
   if (node.items) walk(node.items, depth + 1);
+  for (const option of node.oneOf ?? []) walk(option, depth + 1);
 }
 
 export function acceptContract(input: unknown): Contract {

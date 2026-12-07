@@ -153,6 +153,7 @@ function tsType(node: SchemaNode, known: Set<string>): string {
 }
 
 function tsInner(node: SchemaNode, known: Set<string>): string {
+  if (node.oneOf && node.oneOf.length > 0) return node.oneOf.map((option) => tsType(option, known)).join(" | ");
   if (node.ref && known.has(node.ref) && isIdent(node.ref)) return node.ref;
   if (node.ref) return "unknown";
   if (node.enumValues && node.enumValues.length > 0) {
@@ -205,6 +206,11 @@ function zodExpr(node: SchemaNode, known: Set<string>): string {
     });
     expr = `z.object({\n${fields.join(",\n")}\n})`;
   }
+  if (typeof node.minLength === "number") expr += `.min(${Math.floor(node.minLength)})`;
+  if (typeof node.maxLength === "number") expr += `.max(${Math.floor(node.maxLength)})`;
+  if (typeof node.minimum === "number" && Number.isFinite(node.minimum)) expr += `.min(${node.minimum})`;
+  if (typeof node.maximum === "number" && Number.isFinite(node.maximum)) expr += `.max(${node.maximum})`;
+  if (node.pattern) expr += `.regex(new RegExp(${JSON.stringify(node.pattern)}))`;
   return node.nullable ? `${expr}.nullable()` : expr;
 }
 
@@ -239,6 +245,7 @@ function orderSchemas<T extends { name: string; schema: SchemaNode }>(schemas: T
 function dependencies(node: SchemaNode): string[] {
   const names: string[] = [];
   if (node.ref) names.push(node.ref);
+  for (const option of node.oneOf ?? []) names.push(...dependencies(option));
   for (const child of Object.values(node.properties ?? {})) names.push(...dependencies(child));
   if (node.items) names.push(...dependencies(node.items));
   return names;

@@ -25,6 +25,37 @@ export function contentSecurityPolicy(mode: HeaderMode = "production"): string {
   ].join("; ");
 }
 
+export function pageHeaderRouteExcludesWorker(src: string): string {
+  if (src.startsWith("^(?!/pglite-worker\\.js)")) return src;
+  if (src.startsWith("^")) return `^(?!/pglite-worker\\.js)${src.slice(1)}`;
+  return src;
+}
+
+export function isPersistenceWorkerPath(pathname: string): boolean {
+  return pathname === "/assets/pglite-worker.js" || pathname.includes("/src/workers/pglite");
+}
+
+export function workerContentSecurityPolicy(): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
+    "script-src-attr 'none'",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+export function workerSecurityHeaders(): Record<string, string> {
+  return {
+    ...securityHeaders("production"),
+    "Content-Security-Policy": workerContentSecurityPolicy(),
+  };
+}
+
 export function securityHeaders(mode: HeaderMode = "production"): Record<string, string> {
   return {
     "Content-Security-Policy": contentSecurityPolicy(mode),

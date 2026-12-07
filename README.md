@@ -78,7 +78,7 @@ The fair copy does not need one. A key typed into the desk stays in memory for t
 - Write lint, domain, and chain results into the `readings` table. Projects can already be saved and opened.
 - A broader OpenAPI subset, still without remote references.
 - More chains, still read-only.
-- A shared rate-limit store for multi-instance deploys. The current limiter is per process.
+- The rate limiter uses Upstash or Vercel KV when `DEVKIT_KV_REST_API_URL` and `DEVKIT_KV_REST_API_TOKEN` (or the `KV_REST_API_*` names) are set, and memory otherwise.
 - An embedded agent that calls these desk tools and only proposes a diff. Not in this version.
 
 ## Contributing

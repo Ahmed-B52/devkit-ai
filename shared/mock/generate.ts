@@ -36,6 +36,12 @@ function mockValue(
   stack: string[],
   name: string,
 ): unknown {
+  if (node.oneOf && node.oneOf.length > 0) {
+    const index = Math.min(node.oneOf.length - 1, Math.floor(random() * node.oneOf.length));
+    const choice = node.oneOf[index] ?? node.oneOf[0];
+    if (!choice) return null;
+    return mockValue(choice, schemas, random, depth + 1, stack, name);
+  }
   if (node.ref) {
     if (stack.includes(node.ref) || depth > 8) return null;
     const target = schemas.get(node.ref);

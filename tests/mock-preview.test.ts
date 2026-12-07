@@ -26,8 +26,20 @@ describe("mock preview", () => {
   it("keeps faults declarative and refuses a strange desk origin", () => {
     expect(problemDocument(404).status).toBe(404);
     expect(problemDocument(404).detail.length).toBeGreaterThan(0);
-    expect(() => deskCurl("http://127.0.0.1:5173", "listInvoices")).not.toThrow();
-    expect(() => deskCurl("javascript:alert(1)", "listInvoices")).toThrow(/Origin/);
+    const contract = {
+      title: "T",
+      version: "1",
+      kind: "openapi" as const,
+      schemas: [],
+      operations: [],
+      servers: [],
+      securityNames: [],
+      warnings: [],
+    };
+    const curl = deskCurl("http://127.0.0.1:5173", { operationId: "listInvoices", seed: 1, contract });
+    expect(curl).toContain("listInvoices");
+    expect(curl).toContain("\"title\":\"T\"");
+    expect(() => deskCurl("javascript:alert(1)", { operationId: "listInvoices", seed: 1, contract })).toThrow(/Origin/);
   });
 
   it("addresses look like addresses when the schema does not pin an example", () => {

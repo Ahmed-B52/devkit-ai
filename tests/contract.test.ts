@@ -71,6 +71,61 @@ describe("openapi", () => {
   });
 });
 
+describe("coverage", () => {
+  it("merges local allOf refs and keeps oneOf branches", async () => {
+    const source = `openapi: 3.0.3
+info: { title: Merge, version: "1" }
+components:
+  schemas:
+    Named:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+paths:
+  /item:
+    post:
+      operationId: makeItem
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Named"
+                - type: object
+                  properties:
+                    extra: { type: string, nullable: true }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: string
+                    enum: [alpha, beta]
+                  - type: integer
+`;
+    const contract = await parseContract(source, "openapi");
+    const body = contract.operations[0]?.requestBody;
+    expect(body?.properties?.id?.type).toBe("string");
+    expect(body?.properties?.extra?.nullable).toBe(true);
+    expect(body?.required).toContain("id");
+    expect(contract.operations[0]?.response?.oneOf).toHaveLength(2);
+  });
+
+  it("records safe Zod constraints as metadata", () => {
+    const contract = parseZodModule(`import { z } from "zod";
+export const Name = z.string().min(2).max(8).regex(/^[a-z]+$/).default("ab");
+`);
+    const schema = contract.schemas[0]?.schema;
+    expect(schema?.minLength).toBe(2);
+    expect(schema?.maxLength).toBe(8);
+    expect(schema?.pattern).toBe("^[a-z]+$");
+    expect(schema?.example).toBe("ab");
+  });
+});
+
 describe("zod and json schema", () => {
   it("reads a zod subset without calling functions", () => {
     const contract = parseZodModule(ZOD_SAMPLE);

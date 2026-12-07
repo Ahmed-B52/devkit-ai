@@ -9,6 +9,14 @@ import { browserModelAvailable, completeInBrowser } from "../lib/browser-model";
 import { getSessionKey, openSecret, sealSecret, setSessionKey, browserStore, forgetSecret } from "../lib/keys";
 import { useDesk } from "../lib/store";
 
+async function rememberReading(kind: "lint" | "domain" | "chain" | "mock", summary: string, payload: unknown): Promise<string> {
+  const dbModule = await import("../lib/db");
+  const db = await dbModule.getDb();
+  const text = JSON.stringify(payload);
+  await dbModule.insertReading(db, { kind, summary: summary.slice(0, 500), payload: text.slice(0, 200_000) });
+  return dbModule.persistenceMode() === "indexeddb" ? "Saved in this browser." : "Saved for this session only.";
+}
+
 export function DeskPage() {
   const contract = useDesk((state) => state.contract);
   const findings = useDesk((state) => state.findings);
@@ -16,6 +24,7 @@ export function DeskPage() {
   const [fingerprint, setFingerprint] = useState("");
   const loadSaved = useDesk((state) => state.loadSaved);
   const [projects, setProjects] = useState<{ id: string; name: string; source_kind: "openapi" | "json-schema" | "zod"; source: string }[]>([]);
+  const [readings, setReadings] = useState<{ id: string; kind: string; summary: string; created_at: string }[]>([]);
   const [persistence, setPersistence] = useState("checking");
   const source = useDesk((state) => state.source);
 
@@ -38,8 +47,10 @@ export function DeskPage() {
         const dbModule = await import("../lib/db");
         const db = await dbModule.getDb();
         const rows = await dbModule.listProjects(db);
+        const notes = await dbModule.listReadings(db);
         if (!cancelled) {
           setProjects(rows);
+          setReadings(notes);
           setPersistence(dbModule.persistenceMode() === "indexeddb" ? "saved in this browser" : "memory only for this session");
         }
       } catch {
@@ -77,6 +88,21 @@ export function DeskPage() {
         <Link to="/app/mock" className="border border-paper/20 px-4 py-2 text-sm no-underline">Pull a mock</Link>
         <Link to="/app/lint" className="border border-paper/20 px-4 py-2 text-sm no-underline">Read the notes</Link>
       </div>
+      <h2 className="mt-12 font-serif text-2xl">Saved readings</h2>
+      {readings.length === 0 ? (
+        <EmptyState title="No readings stored">
+          Save a lint note, or run a domain or chain check. Those results are written to the readings table in this browser.
+        </EmptyState>
+      ) : (
+        <ul className="mt-3 space-y-2 text-sm">
+          {readings.map((reading) => (
+            <li key={reading.id} className="border-b border-paper/10 py-2">
+              <span className="text-brass">{reading.kind}</span> {reading.summary}
+              <span className="block text-xs text-paper-dim">{reading.created_at}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <h2 className="mt-12 font-serif text-2xl">Saved in this browser</h2>
       {projects.length === 0 ? (
         <EmptyState title="Nothing is saved yet">
@@ -443,7 +469,7 @@ export function MockPage() {
                 <Button tone="ghost" onClick={() => void copy(proof.request?.curl ?? "", "Copied the API curl.")}>Copy curl</Button>
               </>
             ) : <p className="mt-3 text-sm text-paper-dim">Schema proofs have a body and no HTTP request.</p>}
-            <CodeBlock code={deskCurl(window.location.origin, target.split(":")[1] ?? "listInvoices")} label="Desk route" />
+            <CodeBlock code={deskCurl(window.location.origin, { operationId: target.startsWith("operation:") ? target.slice("operation:".length) : undefined, schemaName: target.startsWith("schema:") ? target.slice("schema:".length) : undefined, seed, contract })} label="Desk route" />
           </div>
           <div aria-live="polite">
             <h2 className="font-serif text-2xl">Response</h2>
@@ -468,11 +494,16 @@ function wait(ms: number): Promise<void> {
 export function LintPage() {
   const findings = useDesk((state) => state.findings);
   const load = useDesk((state) => state.load);
+  const [note, setNote] = useState("");
   return (
     <section>
       <p className="text-xs tracking-[0.18em] text-brass uppercase">Reading</p>
       <h1 className="mt-2 font-serif text-4xl">Margin notes</h1>
-      <div className="mt-4"><Button tone="ghost" onClick={() => load("faulty")}>Load the faulty draft</Button></div>
+      <div className="mt-4 flex gap-2">
+        <Button tone="ghost" onClick={() => load("faulty")}>Load the faulty draft</Button>
+        <Button onClick={() => void rememberReading("lint", `${findings.length} notes`, findings).then(setNote).catch((caught: unknown) => setNote(caught instanceof Error ? caught.message : "Could not save."))}>Save this reading</Button>
+      </div>
+      {note ? <Notice>{note}</Notice> : null}
       <ul className="mt-6 space-y-3">
         {findings.length === 0 ? <li><EmptyState title="The margin is clear">No error or warning on this contract. Load the faulty draft if you want to see the rules fire.</EmptyState></li> : null}
         {findings.map((finding, index) => (
@@ -499,6 +530,7 @@ export function DomainPage() {
       const dkimSelectors = selectors.split(",").map((item) => item.trim()).filter(Boolean);
       const result = await postJson("/api/domain/check", { host, dkimSelectors }, domainResponseSchema);
       setOutput(JSON.stringify(result, null, 2));
+      void rememberReading("domain", `${result.host}: ${result.mx.length} MX, SPF ${result.spf.present ? "yes" : "no"}`, result).catch(() => undefined);
     } catch (caught) {
       setOutput("");
       setError(caught instanceof Error ? caught.message : "Lookup failed.");
@@ -537,6 +569,7 @@ export function ChainPage() {
     try {
       const result = await postJson("/api/chain/lookup", { chain, kind, value }, chainResponseSchema);
       setOutput(JSON.stringify(result, null, 2));
+      void rememberReading("chain", `${result.chain} ${result.kind} ${result.value}`, result).catch(() => undefined);
     } catch (caught) {
       setOutput("");
       setError(caught instanceof Error ? caught.message : "Lookup failed.");

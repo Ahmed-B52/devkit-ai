@@ -61,12 +61,28 @@ export function requestView(contract: Contract, operation: Operation, seed: numb
   };
 }
 
-export function deskCurl(origin: string, operationId: string): string {
+export function deskCurl(
+  origin: string,
+  input: { operationId?: string; schemaName?: string; seed: number; contract: Contract },
+): string {
   if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(origin)) {
     throw new Error("Origin is not a usable HTTP origin.");
   }
-  const payload = JSON.stringify({ operationId, seed: 1, contract: { note: "Replace this object with the contract loaded in the desk." } });
-  return [`curl -sS -X POST ${shellSingle(`${origin}/api/mock/invoke`)}`, `  -H ${shellSingle("content-type: application/json")}`, `  --data ${shellSingle(payload)}`].join(" \\\n");
+  const payload = JSON.stringify({
+    contract: input.contract,
+    operationId: input.operationId,
+    schemaName: input.schemaName,
+    seed: input.seed,
+  });
+  const data = payload.length <= 48_000
+    ? payload
+    : JSON.stringify({
+        operationId: input.operationId,
+        schemaName: input.schemaName,
+        seed: input.seed,
+        contract: { note: "Contract omitted because the curl body would exceed 48 KB. Replay it from the desk." },
+      });
+  return [`curl -sS -X POST ${shellSingle(`${origin}/api/mock/invoke`)}`, `  -H ${shellSingle("content-type: application/json")}`, `  --data ${shellSingle(data)}`].join(" \\\n");
 }
 
 function sampleRequestBody(contract: Contract, operation: Operation, seed: number): unknown {

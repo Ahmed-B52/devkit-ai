@@ -7,15 +7,35 @@ export type MockResult = {
   note: string;
 };
 
+const MAX_VISITS = 4_096;
+const MAX_BODY_BYTES = 256 * 1024;
+const utf8 = new TextEncoder();
+
+type Budget = { visits: number; bytes: number };
+
+function limitExceeded(): never {
+  throw new StatusError(400, "This mock exceeds the generation limit. Choose a smaller schema or operation.");
+}
+
+function chargeBytes(budget: Budget, bytes: number): void {
+  budget.bytes -= bytes;
+  if (budget.bytes < 0) limitExceeded();
+}
+
+function jsonBytes(value: string | number | boolean | null): number {
+  return utf8.encode(JSON.stringify(value)).byteLength;
+}
+
 export function mockContract(contract: Contract, target: { operationId?: string; schemaName?: string }, seed = 1): MockResult {
   const schemas = new Map(contract.schemas.map((schema) => [schema.name, schema.schema]));
   const random = mulberry32(seed >>> 0);
+  const budget: Budget = { visits: MAX_VISITS, bytes: MAX_BODY_BYTES };
   if (target.operationId) {
     const operation = contract.operations.find((item) => item.id === target.operationId);
     if (!operation) throw new StatusError(404, "That operation is not in the contract.");
     return {
       status: operation.responseStatus,
-      body: operation.response ? mockValue(operation.response, schemas, random, 0, [], "response") : null,
+      body: operation.response ? mockValue(operation.response, schemas, random, 0, [], "response", budget) : null,
       note: "Derived by walking the schema. No contract code was executed.",
     };
   }
@@ -23,7 +43,7 @@ export function mockContract(contract: Contract, target: { operationId?: string;
   if (!schema) throw new StatusError(404, "That schema is not in the contract.");
   return {
     status: 200,
-    body: mockValue(schema, schemas, random, 0, [], target.schemaName ?? "schema"),
+    body: mockValue(schema, schemas, random, 0, [], target.schemaName ?? "schema", budget),
     note: "Derived by walking the schema. No contract code was executed.",
   };
 }
@@ -35,52 +55,63 @@ function mockValue(
   depth: number,
   stack: string[],
   name: string,
+  budget: Budget,
 ): unknown {
+  if (--budget.visits < 0) limitExceeded();
+  const scalar = (value: string | number | boolean | null) => {
+    chargeBytes(budget, jsonBytes(value));
+    return value;
+  };
   if (node.oneOf && node.oneOf.length > 0) {
     const index = Math.min(node.oneOf.length - 1, Math.floor(random() * node.oneOf.length));
     const choice = node.oneOf[index] ?? node.oneOf[0];
-    if (!choice) return null;
-    return mockValue(choice, schemas, random, depth + 1, stack, name);
+    if (!choice) return scalar(null);
+    return mockValue(choice, schemas, random, depth + 1, stack, name, budget);
   }
   if (node.ref) {
-    if (stack.includes(node.ref) || depth > 8) return null;
+    if (stack.includes(node.ref) || depth > 8) return scalar(null);
     const target = schemas.get(node.ref);
-    if (!target) return null;
-    return mockValue(target, schemas, random, depth + 1, [...stack, node.ref], name);
+    if (!target) return scalar(null);
+    return mockValue(target, schemas, random, depth + 1, [...stack, node.ref], name, budget);
   }
-  if (depth > 8) return null;
-  if (node.example !== undefined && node.enumValues === undefined) return node.example;
+  if (depth > 8) return scalar(null);
+  if (node.example !== undefined && node.enumValues === undefined) return scalar(node.example);
   if (node.enumValues && node.enumValues.length > 0) {
-    return node.enumValues[Math.floor(random() * node.enumValues.length) % node.enumValues.length];
+    return scalar(node.enumValues[Math.floor(random() * node.enumValues.length) % node.enumValues.length]);
   }
   switch (node.type) {
     case "string":
-      return stringExample(node.format, name, random);
+      return scalar(stringExample(node.format, name, random));
     case "number":
-      return numberExample(name, random, false);
+      return scalar(numberExample(name, random, false));
     case "integer":
-      return numberExample(name, random, true);
+      return scalar(numberExample(name, random, true));
     case "boolean":
-      return random() > 0.5;
+      return scalar(random() > 0.5);
     case "null":
-      return null;
+      return scalar(null);
     case "array":
-      return [0, 1].map((index) => mockValue(node.items ?? { type: "string" }, schemas, random, depth + 1, stack, `${name}_${index}`));
+      chargeBytes(budget, 3); // Brackets and the comma between the two items.
+      return [0, 1].map((index) => mockValue(node.items ?? { type: "string" }, schemas, random, depth + 1, stack, `${name}_${index}`, budget));
     case "object": {
+      chargeBytes(budget, 2); // Braces.
       const body: Record<string, unknown> = {};
+      let separatorBytes = 1; // Colon; add a comma for each subsequent property.
       for (const [key, child] of Object.entries(node.properties ?? {}).slice(0, 40)) {
         if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        chargeBytes(budget, jsonBytes(key) + separatorBytes);
         Object.defineProperty(body, key, {
-          value: mockValue(child, schemas, random, depth + 1, stack, key),
+          value: mockValue(child, schemas, random, depth + 1, stack, key, budget),
           enumerable: true,
           writable: true,
           configurable: true,
         });
+        separatorBytes = 2;
       }
       return body;
     }
     default:
-      return null;
+      return scalar(null);
   }
 }
 

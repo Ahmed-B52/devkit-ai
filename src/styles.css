@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #141815;
+  --color-ink-2: #1c221d;
+  --color-ink-3: #262d27;
+  --color-paper: #f3efe4;
+  --color-paper-dim: #cfc6b4;
+  --color-brass: #d6b15e;
+  --color-brass-2: #e6cb86;
+  --color-moss: #8fbf9f;
+  --color-clay: #e0a090;
+  --font-serif: "Newsreader", "Iowan Old Style", Palatino, serif;
+  --font-sans: "Public Sans", "Avenir Next", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+html {
+  background: #141815;
+  color: #f3efe4;
+}
+
+body {
+  min-height: 100vh;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+::selection {
+  background: #d6b15e;
+  color: #141815;
+}
+
+:focus-visible {
+  outline: 2px solid #d6b15e;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.quire-prose {
+  max-width: 68ch;
+}
+
+.quire-prose h1 {
+  font-family: var(--font-serif);
+  font-size: clamp(2.6rem, 5vw, 4.2rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 0.98;
+}
+
+.quire-prose h2 {
+  margin-top: 2.4rem;
+  font-family: var(--font-serif);
+  font-size: 1.85rem;
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+.quire-prose p,
+.quire-prose ul,
+.quire-prose ol {
+  margin-top: 1rem;
+}
+
+.quire-prose ul,
+.quire-prose ol {
+  padding-left: 1.2rem;
+}
+
+.quire-prose ul {
+  list-style: disc;
+}
+
+.quire-prose a {
+  color: #e6cb86;
+  text-underline-offset: 3px;
+}
+
+.quire-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: #e6cb86;
+}
+
+.quire-prose table {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.quire-prose th,
+.quire-prose td {
+  border-bottom: 1px solid rgba(243, 239, 228, 0.14);
+  padding: 0.55rem 0.4rem 0.55rem 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.quire-prose h1 {
+  margin-bottom: 0.4rem;
+}
+
+kbd {
+  font-family: var(--font-mono);
+}

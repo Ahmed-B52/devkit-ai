@@ -1,0 +1,172 @@
+import { z } from "zod";
+import { StatusError, formatIssues } from "../errors";
+import { redactSecrets } from "../security/redact";
+import { assertPublicAddresses, blockedHostnameReason, normalizeHost } from "../security/ssrf";
+
+export const providers = [
+  { id: "openai", label: "OpenAI", style: "openai", origin: "https://api.openai.com", path: "/v1/chat/completions", model: "gpt-4.1-mini" },
+  { id: "anthropic", label: "Anthropic", style: "anthropic", origin: "https://api.anthropic.com", path: "/v1/messages", model: "claude-sonnet-4-5" },
+  { id: "groq", label: "Groq", style: "openai", origin: "https://api.groq.com", path: "/openai/v1/chat/completions", model: "llama-3.3-70b-versatile" },
+  { id: "openrouter", label: "OpenRouter", style: "openai", origin: "https://openrouter.ai", path: "/api/v1/chat/completions", model: "openai/gpt-4.1-mini" },
+  { id: "custom", label: "Custom HTTPS host", style: "openai", origin: null, path: "/v1/chat/completions", model: "local-model" },
+] as const;
+
+export type ProviderId = (typeof providers)[number]["id"];
+
+const messageSchema = z.strictObject({
+  role: z.enum(["system", "user", "assistant"]),
+  content: z.string().max(16_000),
+});
+
+export const aiRequestSchema = z
+  .strictObject({
+    provider: z.enum(["openai", "anthropic", "groq", "openrouter", "custom"]),
+    model: z.string().regex(/^[A-Za-z0-9._:/+-]{1,80}$/),
+    messages: z.array(messageSchema).min(1).max(8),
+    host: z.string().min(1).max(253).optional(),
+    useServerKey: z.boolean().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.provider === "custom" && !value.host) {
+      ctx.addIssue({ code: "custom", message: "A public host is required.", path: ["host"] });
+    }
+  });
+
+export const SYSTEM_PROMPT =
+  "You refine a TypeScript client that was already generated from an API contract. Return TypeScript source only. Do not wrap it in HTML or markdown fences. Do not invent credentials. Do not instruct the reader to execute untrusted input.";
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+export async function completeAi(
+  input: unknown,
+  deps: {
+    fetchImpl: FetchLike;
+    lookup: (host: string) => Promise<string[]>;
+    key?: string;
+    serverKey?: string;
+  },
+): Promise<{ text: string }> {
+  const parsed = aiRequestSchema.safeParse(input);
+  if (!parsed.success) throw new StatusError(400, formatIssues(parsed.error.issues));
+  const key = (deps.key?.trim() || (parsed.data.useServerKey ? deps.serverKey?.trim() : "")) ?? "";
+  if (key.length < 8) throw new StatusError(400, "Add a provider key, or use the local fair copy.");
+  const provider = providers.find((item) => item.id === parsed.data.provider);
+  if (!provider) throw new StatusError(400, "Unknown provider.");
+  const url = await providerUrl(provider, parsed.data.host, deps.lookup);
+  const messages = parsed.data.messages.filter((message) => message.role !== "system");
+  const userMessages = messages.length > 0 ? messages : [{ role: "user" as const, content: "Refine the client." }];
+  try {
+    const response = await deps.fetchImpl(url, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+      headers: provider.style === "anthropic"
+        ? {
+            accept: "application/json",
+            "content-type": "application/json",
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+          }
+        : {
+            accept: "application/json",
+            "content-type": "application/json",
+            authorization: `Bearer ${key}`,
+          },
+      body: JSON.stringify(
+        provider.style === "anthropic"
+          ? { model: parsed.data.model, max_tokens: 2000, temperature: 0.2, system: SYSTEM_PROMPT, messages: userMessages }
+          : {
+              model: parsed.data.model,
+              temperature: 0.2,
+              messages: [{ role: "system", content: SYSTEM_PROMPT }, ...userMessages],
+            },
+      ),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      throw new StatusError(502, "Provider redirect was refused.");
+    }
+    const raw = await response.text();
+    if (!response.ok) {
+      throw new StatusError(502, `Provider request failed (${response.status}). ${redactSecrets(raw, [key]).slice(0, 180)}`);
+    }
+    const payload = JSON.parse(raw) as unknown;
+    return { text: stripFences(redactSecrets(extractText(provider.style, payload), [key])).slice(0, 32_000) };
+  } catch (error) {
+    if (error instanceof StatusError) {
+      throw new StatusError(error.status, redactSecrets(error.message, [key]));
+    }
+    const message = error instanceof Error ? error.message : "Provider request failed.";
+    throw new StatusError(502, redactSecrets(message, [key]));
+  }
+}
+
+async function providerUrl(
+  provider: (typeof providers)[number],
+  host: string | undefined,
+  lookup: (host: string) => Promise<string[]>,
+): Promise<string> {
+  if (provider.origin) {
+    const parsed = new URL(provider.origin);
+    const addresses = await lookup(parsed.hostname).catch(() => {
+      throw new StatusError(502, "Provider host could not be resolved.");
+    });
+    try {
+      assertPublicAddresses(addresses);
+    } catch {
+      throw new StatusError(502, "Provider host is not a public address.");
+    }
+    return `${provider.origin}${provider.path}`;
+  }
+  const name = normalizeHost(host ?? "");
+  const reason = blockedHostnameReason(name);
+  if (reason) throw new StatusError(400, reason);
+  const addresses = await lookup(name).catch(() => {
+    throw new StatusError(502, "Provider host could not be resolved.");
+  });
+  try {
+    assertPublicAddresses(addresses);
+  } catch {
+    throw new StatusError(400, "That hostname is not a public address.");
+  }
+  return `https://${name}${provider.path}`;
+}
+
+function extractText(style: string, payload: unknown): string {
+  if (!payload || typeof payload !== "object") throw new StatusError(502, "Provider response was not readable.");
+  const record = payload as Record<string, unknown>;
+  if (style === "anthropic") {
+    const text = contentText(record.content);
+    if (!text) throw new StatusError(502, "Provider response was empty.");
+    return text;
+  }
+  const choices = record.choices;
+  const first = Array.isArray(choices) ? choices[0] : undefined;
+  const message = first && typeof first === "object" ? (first as { message?: { content?: unknown } }).message : undefined;
+  const text = contentText(message?.content);
+  if (!text) throw new StatusError(502, "Provider response was empty.");
+  return text;
+}
+
+function contentText(content: unknown): string | null {
+  if (typeof content === "string" && content.trim()) return content;
+  if (!Array.isArray(content)) return null;
+  const text = content
+    .map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+    .join("");
+  return text.trim() ? text : null;
+}
+
+export function stripFences(text: string): string {
+  const trimmed = text.trim();
+  const match = /^```(?:typescript|ts)?\s*([\s\S]*?)```$/.exec(trimmed);
+  return match?.[1]?.trim() ?? trimmed;
+}
+
+export function buildRefineMessages(summary: string, draft: string): { role: "user"; content: string }[] {
+  return [
+    {
+      role: "user",
+      content: `Contract summary:\n${summary.slice(0, 4000)}\n\nDeterministic draft:\n${draft.slice(0, 12_000)}`,
+    },
+  ];
+}

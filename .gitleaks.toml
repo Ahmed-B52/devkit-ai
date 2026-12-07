@@ -1,0 +1,10 @@
+title = "devkit-ai"
+
+[allowlist]
+description = "Lockfile and local tooling noise"
+paths = [
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)\.output/''',
+  '''(^|/)\.nitro/''',
+  '''(^|/)node_modules/''',
+]

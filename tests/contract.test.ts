@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { generate } from "../shared/codegen/emit";
+import { lintContract } from "../shared/lint/rules";
+import { mockContract } from "../shared/mock/generate";
+import { parseContract } from "../shared/parse";
+import { parseZodModule } from "../shared/parse/zod-ast";
+import { HARBOR_FAULTY, HARBOR_OPENAPI, JSON_SCHEMA_SAMPLE, ZOD_SAMPLE } from "../shared/specimen";
+
+describe("openapi", () => {
+  it("parses the harbor specimen and generates a client", async () => {
+    const contract = await parseContract(HARBOR_OPENAPI, "openapi");
+    expect(contract.operations.map((operation) => operation.id)).toEqual([
+      "getHealth",
+      "listInvoices",
+      "createInvoice",
+      "getInvoice",
+    ]);
+    expect(contract.schemas.map((schema) => schema.name)).toContain("Invoice");
+    const findings = lintContract(contract);
+    expect(findings.filter((finding) => finding.severity === "error")).toEqual([]);
+    const client = generate(contract).find((file) => file.name === "client.ts")?.contents ?? "";
+    expect(client).toContain("export function listInvoices");
+    expect(client).toContain("export function getInvoice");
+    expect(client).toContain('"/invoices/" + encodeURIComponent(invoiceId)');
+    const hostile = 'hello"; alert(1);//';
+    expect(client.includes(hostile)).toBe(false);
+    const mock = mockContract(contract, { operationId: "listInvoices" }, 3);
+    const body = mock.body as { invoices: { currency: string; id: string; amount: number }[] };
+    expect(body.invoices[0]?.currency).toMatch(/USD|EUR/);
+    expect(body.invoices[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(typeof body.invoices[0]?.amount).toBe("number");
+  });
+
+  it("does not fetch remote refs and ignores prototype keys", async () => {
+    const source = JSON.stringify({
+      openapi: "3.0.3",
+      info: { title: "Remote", version: "1" },
+      paths: {
+        "/ping": {
+          get: {
+            operationId: "ping",
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema: { $ref: "https://evil.example/schema.json" } } },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          __proto__: { type: "object", properties: { admin: { type: "boolean" } } },
+          Note: { type: "object", properties: { text: { type: "string" } } },
+        },
+      },
+    });
+    const before = ({} as { admin?: boolean }).admin;
+    const contract = await parseContract(source, "openapi");
+    expect(({} as { admin?: boolean }).admin).toBe(before);
+    expect(contract.warnings.some((warning) => /not fetched/i.test(warning))).toBe(true);
+    expect(contract.schemas.some((schema) => schema.name === "__proto__")).toBe(false);
+  });
+
+  it("flags the faulty draft", async () => {
+    const findings = lintContract(await parseContract(HARBOR_FAULTY, "openapi"));
+    const ids = new Set(findings.map((finding) => finding.id));
+    for (const id of ["https-only", "server-private-host", "auth-disabled", "query-credential", "secret-example", "missing-error-response", "undeclared-path-param", "missing-security"]) {
+      expect(ids.has(id), id).toBe(true);
+    }
+  });
+});
+
+describe("zod and json schema", () => {
+  it("reads a zod subset without calling functions", () => {
+    const contract = parseZodModule(ZOD_SAMPLE);
+    expect(contract.schemas[0]?.name).toBe("Invoice");
+    expect(contract.schemas[0]?.schema.properties?.payerEmail?.format).toBe("email");
+    const hostile = `import { z } from "zod";
+export const S = z.string().default(() => { throw new Error("executed"); });
+`;
+    expect(() => parseZodModule(hostile)).toThrow(/not executed|Unsupported/);
+  });
+
+  it("reads a json schema document", async () => {
+    const contract = await parseContract(JSON_SCHEMA_SAMPLE, "auto");
+    expect(contract.kind).toBe("json-schema");
+    expect(contract.schemas[0]?.schema.properties?.chainId?.type).toBe("integer");
+    const files = generate(contract);
+    expect(files.find((file) => file.name === "types.ts")?.contents).toContain("export interface Settlement");
+  });
+
+  it("keeps a comment closer inside a string", async () => {
+    const contract = await parseContract(ZOD_SAMPLE, "zod");
+    const schema = contract.schemas[0];
+    if (!schema) throw new Error("missing schema");
+    schema.schema.description = "close */ then alert(1)";
+    const types = generate(contract).find((file) => file.name === "types.ts")?.contents ?? "";
+    expect(types.split("*/").length - 1).toBeGreaterThan(0);
+    expect(types.includes("*/ then alert(1)")).toBe(false);
+  });
+});

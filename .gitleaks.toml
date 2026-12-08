@@ -1,5 +1,8 @@
 title = "devkit-ai"
 
+[extend]
+useDefault = true
+
 [allowlist]
 description = "Lockfile and local tooling noise"
 paths = [

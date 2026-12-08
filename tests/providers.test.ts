@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeAi, providers } from "../shared/ai/complete";
+import { completeAi, providers, stripFences } from "../shared/ai/complete";
 import { StatusError } from "../shared/errors";
 
 const key = "sk-test-value-not-real";
@@ -10,6 +10,21 @@ const customRequest = {
   messages: [{ role: "user", content: "Refine the client." }],
 };
 const publicLookup = async () => ["1.1.1.1"];
+
+describe("completion fences", () => {
+  it.each([
+    ["  const value = 1;  ", "const value = 1;"],
+    ["\r\n```typescript\r\n const value = 1; \r\n```\r\n", "const value = 1;"],
+    ["```tsconst value = 1;```", "const value = 1;"],
+    ["```\n```\ntext\n```", "```\ntext"],
+    ["```json\n{}```", "json\n{}"],
+    ["``````", ""],
+    ["```", "```"],
+    ["```ts\n const value = 1; \n", "```ts\n const value = 1;"],
+  ])("preserves the fence handling for %j", (input, expected) => {
+    expect(stripFences(input)).toBe(expected);
+  });
+});
 
 describe("mocked providers", () => {
   it("matches each provider request and redacts the key from the reply", async () => {
@@ -84,6 +99,15 @@ describe("mocked providers", () => {
     await expect(
       completeAi(customRequest, { fetchImpl: async () => new Response(body), lookup: publicLookup, key }),
     ).resolves.toEqual({ text: "café" });
+  });
+
+  it("redacts and unwraps a long completion before applying the output cap", async () => {
+    const prefix = "a".repeat(31_990) + " ";
+    const content = `\`\`\`ts\n${prefix}${key}\n${"b".repeat(32_000)}\n\`\`\``;
+    const fetchImpl = async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+    await expect(completeAi(customRequest, { fetchImpl, lookup: publicLookup, key })).resolves.toEqual({
+      text: prefix + "[redacted",
+    });
   });
 
   it.each([200, 429])("cancels an oversized response with status %i before reading to EOF", async (status) => {

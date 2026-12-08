@@ -162,8 +162,14 @@ function contentText(content: unknown): string | null {
 
 export function stripFences(text: string): string {
   const trimmed = text.trim();
-  const match = /^```(?:typescript|ts)?\s*([\s\S]*?)```$/.exec(trimmed);
-  return match?.[1]?.trim() ?? trimmed;
+  const fence = "```";
+  if (trimmed.length < 2 * fence.length || !trimmed.startsWith(fence) || !trimmed.endsWith(fence)) {
+    return trimmed;
+  }
+  let start = fence.length;
+  if (trimmed.startsWith("typescript", start)) start += "typescript".length;
+  else if (trimmed.startsWith("ts", start)) start += "ts".length;
+  return trimmed.slice(start, -fence.length).trim();
 }
 
 export function buildRefineMessages(summary: string, draft: string): { role: "user"; content: string }[] {

@@ -36,7 +36,7 @@ export const aiRequestSchema = z
 export const SYSTEM_PROMPT =
   "You refine a TypeScript client that was already generated from an API contract. Return TypeScript source only. Do not wrap it in HTML or markdown fences. Do not invent credentials. Do not instruct the reader to execute untrusted input.";
 
-type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+type FetchLike = (input: string, init: RequestInit, addresses: readonly string[]) => Promise<Response>;
 // Leave room for JSON escaping and metadata around the 32,000-character result.
 const MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024;
 
@@ -102,7 +102,7 @@ export async function completeAi(
               messages: [{ role: "system", content: SYSTEM_PROMPT }, ...userMessages],
             },
       ),
-    });
+    }, addresses);
     if (response.status >= 300 && response.status < 400) {
       void response.body?.cancel().catch(() => {});
       throw new StatusError(502, "Provider redirect was refused.");

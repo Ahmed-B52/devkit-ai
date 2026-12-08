@@ -97,11 +97,14 @@ export function clip(value: unknown, max: number): string | undefined {
   return clean.slice(0, max);
 }
 
+const MAX_IDENT_LENGTH = 80;
+const MAX_IDENT_ATTEMPTS = Math.max(LIMITS.schemas, LIMITS.operations);
+
 export function toIdent(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9_]/g, "_").replace(/^[^A-Za-z_]+/, "");
-  const prefixed = cleaned.length > 0 ? cleaned.slice(0, 80) : fallback;
+  const prefixed = cleaned.length > 0 ? cleaned.slice(0, MAX_IDENT_LENGTH) : fallback;
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(prefixed) || RESERVED.has(prefixed)) {
-    const safe = `_${prefixed}`.replace(/[^A-Za-z0-9_]/g, "_").slice(0, 80);
+    const safe = `_${prefixed}`.replace(/[^A-Za-z0-9_]/g, "_").slice(0, MAX_IDENT_LENGTH);
     return RESERVED.has(safe) ? fallback : safe;
   }
   return prefixed;
@@ -110,14 +113,15 @@ export function toIdent(raw: string, fallback: string): string {
 export function uniqueIdent(raw: string, fallback: string, used: Set<string>): string {
   let name = toIdent(raw, fallback);
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || RESERVED.has(name)) name = fallback;
-  let candidate = name;
-  let n = 2;
-  while (used.has(candidate)) {
-    candidate = `${name}_${n}`.slice(0, 80);
-    n += 1;
+  // Each parser namespace can contain at most MAX_IDENT_ATTEMPTS accepted names.
+  for (let n = 1; n <= MAX_IDENT_ATTEMPTS; n += 1) {
+    const suffix = n === 1 ? "" : `_${n}`;
+    const candidate = `${name.slice(0, MAX_IDENT_LENGTH - suffix.length)}${suffix}`;
+    if (used.has(candidate)) continue;
+    used.add(candidate);
+    return candidate;
   }
-  used.add(candidate);
-  return candidate;
+  throw new Error("Too many names collide after identifier normalization.");
 }
 
 export function isIdent(value: string): boolean {
